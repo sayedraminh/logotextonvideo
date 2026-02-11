@@ -58,6 +58,8 @@ async def overlay_video(
     y: int = Form(..., description="Y position of overlay"),
     size: int = Form(..., description="Size of the overlay (width for logo, font size for text)"),
     font_color: str = Form("white", description="Font color for text overlay"),
+    opacity: float = Form(1.0, description="Overlay opacity (0.0 to 1.0)"),
+    font_family: Optional[str] = Form(None, description="Font family for text overlay"),
 ):
     """
     Overlay a logo or text on a video at specified position and size.
@@ -72,6 +74,11 @@ async def overlay_video(
     logger.info(f"Position: x={x}, y={y}")
     logger.info(f"Size: {size}")
     logger.info(f"Font color: {font_color}")
+    logger.info(f"Opacity: {opacity}")
+    logger.info(f"Font family: {font_family}")
+    
+    # Clamp opacity
+    opacity = max(0.0, min(1.0, opacity))
     
     if not logo and not text:
         logger.error("Neither logo nor text provided")
@@ -108,7 +115,14 @@ async def overlay_video(
                 logger.error("Logo file is empty!")
                 raise HTTPException(status_code=400, detail="Logo file is empty")
 
-            filter_complex = f"[1:v]scale={size}:-1[logo];[0:v][logo]overlay={x}:{y}"
+            if opacity < 1.0:
+                filter_complex = (
+                    f"[1:v]scale={size}:-1,format=rgba,"
+                    f"colorchannelmixer=aa={opacity}[logo];"
+                    f"[0:v][logo]overlay={x}:{y}"
+                )
+            else:
+                filter_complex = f"[1:v]scale={size}:-1[logo];[0:v][logo]overlay={x}:{y}"
             logger.info(f"Filter complex: {filter_complex}")
             
             cmd = [
@@ -125,11 +139,21 @@ async def overlay_video(
                 str(output_path)
             ]
         else:
+            # Build font color with opacity
+            if opacity < 1.0:
+                fc = f"{font_color}@{opacity}"
+            else:
+                fc = font_color
+            
+            # Resolve font family (fall back to Arial)
+            font = font_family if font_family else "Arial"
+            
             filter_complex = (
                 f"drawtext=text='{text}':"
                 f"x={x}:y={y}:"
                 f"fontsize={size}:"
-                f"fontcolor={font_color}"
+                f"fontcolor={fc}:"
+                f"font='{font}'"
             )
             logger.info(f"Video filter: {filter_complex}")
             
