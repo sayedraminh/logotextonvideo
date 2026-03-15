@@ -36,7 +36,9 @@ Overlays a logo (PNG) or text on a video at a specified position and size.
 | `x`          | Integer| Yes      | X position (pixels from left edge) |
 | `y`          | Integer| Yes      | Y position (pixels from top edge) |
 | `size`       | Integer| Yes      | Width of logo (px) OR font size for text |
-| `font_color` | String | No       | Text color (default: "white"). Accepts color names or hex codes |
+| `font_color` | String | No       | Text color (default: "white"). Accepts `white`, `black`, `yellow`, `red`, `cyan`, `pink`, or compatible FFmpeg colors |
+| `font_family`| String | No       | Font family for text overlays (default: `Arial`) |
+| `opacity`    | Float  | No       | Overlay alpha from `0.0` to `1.0`. Missing values default to `1.0` and values are clamped to `[0, 1]` |
 
 > *Either `logo` OR `text` must be provided, but not both.
 
@@ -47,17 +49,13 @@ Overlays a logo (PNG) or text on a video at a specified position and size.
 - Filename: `processed_{original_filename}`
 
 **Error (400):**
-```json
-{
-  "detail": "Either logo or text must be provided"
-}
+```text
+Either logo or text must be provided
 ```
 
 **Error (500):**
-```json
-{
-  "detail": "FFmpeg error: {error_message}"
-}
+```text
+FFmpeg error: {error_message}
 ```
 
 ---
@@ -87,6 +85,7 @@ curl -X POST "http://localhost:8000/overlay" \
   -F "x=50" \
   -F "y=50" \
   -F "size=100" \
+  -F "opacity=0.5" \
   --output result.mp4
 ```
 
@@ -99,7 +98,9 @@ curl -X POST "http://localhost:8000/overlay" \
   -F "x=100" \
   -F "y=100" \
   -F "size=48" \
+  -F "opacity=0.6" \
   -F "font_color=yellow" \
+  -F "font_family=Verdana" \
   --output result.mp4
 ```
 
@@ -112,6 +113,7 @@ formData.append("logo", logoFile);
 formData.append("x", "50");
 formData.append("y", "50");
 formData.append("size", "100");
+formData.append("opacity", "0.5");
 
 const response = await fetch("http://localhost:8000/overlay", {
   method: "POST",
@@ -122,6 +124,9 @@ if (response.ok) {
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);
   // Use url for video playback or download
+} else {
+  const errorText = await response.text();
+  throw new Error(errorText);
 }
 ```
 
@@ -131,8 +136,8 @@ if (response.ok) {
 
 1. **Upload:** Client sends video + logo/text + position parameters via multipart form
 2. **Process:** Server saves files temporarily, then runs FFmpeg:
-   - **Logo:** Uses `overlay` filter to composite PNG at x,y position with specified width
-   - **Text:** Uses `drawtext` filter to render text at x,y with specified font size
+   - **Logo:** Scales the PNG to the requested pixel width, converts it to RGBA, applies alpha with `colorchannelmixer`, then overlays at `x:y`
+   - **Text:** Uses `drawtext` to render text at `x:y` with the requested font size, font family, and `fontcolor@opacity`
 3. **Return:** Server streams the processed video back to the client
 4. **Cleanup:** Temp files are cleaned up on server shutdown
 
@@ -141,7 +146,7 @@ if (response.ok) {
 **Logo overlay:**
 ```bash
 ffmpeg -y -i input.mp4 -i logo.png \
-  -filter_complex "[1:v]scale={size}:-1[logo];[0:v][logo]overlay={x}:{y}" \
+  -filter_complex "[1:v]scale={size}:-1,format=rgba,colorchannelmixer=aa={opacity}[logo];[0:v][logo]overlay={x}:{y}:format=auto" \
   -map_metadata -1 -fflags +bitexact -flags:v +bitexact -flags:a +bitexact \
   -c:a aac -b:a 192k output.mp4
 ```
@@ -149,7 +154,7 @@ ffmpeg -y -i input.mp4 -i logo.png \
 **Text overlay:**
 ```bash
 ffmpeg -y -i input.mp4 \
-  -vf "drawtext=text='{text}':x={x}:y={y}:fontsize={size}:fontcolor={font_color}" \
+  -vf "drawtext=text='{text}':x={x}:y={y}:fontsize={size}:fontcolor={font_color}@{opacity}:font='{font_family}'" \
   -map_metadata -1 -fflags +bitexact -flags:v +bitexact -flags:a +bitexact \
   -c:a aac -b:a 192k output.mp4
 ```
@@ -201,6 +206,6 @@ uvicorn main:app --reload --port 8000
 
 - The `size` parameter controls **width** for logos (height scales proportionally) and **font size** for text
 - Position coordinates (x, y) are in **pixels** from the video's top-left corner
-- Audio is preserved from the original video (`-c:a copy`)
+- `opacity` is optional; missing values render fully opaque
 - CORS is enabled for all origins (configurable in `main.py`)
 - Swagger docs available at `http://localhost:8000/docs`

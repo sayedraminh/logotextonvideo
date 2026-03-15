@@ -5,8 +5,9 @@ A FastAPI server that overlays logos or text on videos using FFmpeg, with a Next
 ## Features
 
 - **Logo overlay** - Add PNG logos to videos at any position and size
-- **Text overlay** - Add custom text with configurable font size and color
+- **Text overlay** - Add custom text with configurable font size, color, font family, and opacity
 - **Visual editor** - Drag and resize overlays in real-time preview
+- **Opacity preview** - Test watermark alpha in the frontend before submitting
 - **Metadata stripping** - Output videos are clean for social media (TikTok, Instagram, YouTube)
 - **CORS enabled** - Ready for frontend integration
 
@@ -34,6 +35,8 @@ cd frontend
 pnpm install
 pnpm dev --port 3001
 ```
+
+Set `NEXT_PUBLIC_OVERLAY_API_URL` if your API is not running on `http://localhost:8000`.
 
 ## Requirements
 
@@ -71,8 +74,14 @@ Overlay a logo or text on a video.
 | y            | Integer | Yes      | Y position (pixels) |
 | size         | Integer | Yes      | Width for logo / font size for text |
 | font_color   | String  | No       | Text color (default: white) |
+| font_family  | String  | No       | Text font family (default: Arial) |
+| opacity      | Float   | No       | Overlay alpha from 0.0 to 1.0 (default: 1.0) |
 
 *Either `logo` OR `text` must be provided.
+
+**Success response:** raw processed MP4 bytes with HTTP 200
+
+**Error response:** non-200 with a plain text error body
 
 ### Example
 
@@ -83,8 +92,11 @@ curl -X POST "http://localhost:8000/overlay" \
   -F "x=50" \
   -F "y=50" \
   -F "size=100" \
+  -F "opacity=0.5" \
   --output result.mp4
 ```
+
+The Next.js frontend includes `opacity` and `font_family` controls plus a request preview card so you can manually test the exact multipart payload your app sends.
 
 ## Documentation
 
