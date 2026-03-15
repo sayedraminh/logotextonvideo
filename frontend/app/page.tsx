@@ -2,6 +2,20 @@
 
 import { useState, useRef, useEffect, useCallback } from "react";
 
+const FONT_COLOR_OPTIONS = ["white", "black", "yellow", "red", "cyan", "pink"];
+const FONT_FAMILY_OPTIONS = [
+  "Arial",
+  "Helvetica",
+  "Times New Roman",
+  "Georgia",
+  "Verdana",
+  "Impact",
+  "Comic Sans MS",
+  "Courier New",
+];
+const OVERLAY_API_URL =
+  process.env.NEXT_PUBLIC_OVERLAY_API_URL ?? "http://localhost:8000";
+
 export default function Home() {
   const [video, setVideo] = useState<File | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
@@ -14,6 +28,9 @@ export default function Home() {
   const [y, setY] = useState(50);
   const [size, setSize] = useState(100);
   const [fontColor, setFontColor] = useState("white");
+  const [fontFamily, setFontFamily] = useState("Arial");
+  const [opacity, setOpacity] = useState(1);
+  const [sendOpacity, setSendOpacity] = useState(true);
   const [loading, setLoading] = useState(false);
   const [resultUrl, setResultUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -44,6 +61,14 @@ export default function Home() {
       return () => URL.revokeObjectURL(url);
     }
   }, [logo]);
+
+  useEffect(() => {
+    return () => {
+      if (resultUrl) {
+        URL.revokeObjectURL(resultUrl);
+      }
+    };
+  }, [resultUrl]);
 
   const handleVideoLoad = () => {
     if (videoRef.current && previewContainerRef.current) {
@@ -107,7 +132,7 @@ export default function Home() {
       const newSize = Math.max(20, Math.min(500, pos.x - x));
       setSize(newSize);
     }
-  }, [isDragging, isResizing, dragOffset, x, y, size, videoDimensions, getScaledPosition]);
+  }, [isDragging, isResizing, dragOffset, x, size, videoDimensions, getScaledPosition]);
 
   const handleMouseUp = useCallback(() => {
     setIsDragging(false);
@@ -125,11 +150,13 @@ export default function Home() {
     }
   }, [isDragging, isResizing, handleMouseMove, handleMouseUp]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async () => {
     setLoading(true);
     setError(null);
-    setResultUrl(null);
+    if (resultUrl) {
+      URL.revokeObjectURL(resultUrl);
+      setResultUrl(null);
+    }
 
     if (!video) {
       setError("Please select a video file");
@@ -153,31 +180,38 @@ export default function Home() {
     const clampedX = Math.max(0, Math.min(x, videoDimensions.width - size));
     const clampedY = Math.max(0, Math.min(y, videoDimensions.height - size));
     const clampedSize = Math.min(size, Math.min(videoDimensions.width, videoDimensions.height));
+    const clampedOpacity = Math.max(0, Math.min(1, opacity));
     
-    console.log(`Submitting: x=${clampedX}, y=${clampedY}, size=${clampedSize} (video: ${videoDimensions.width}x${videoDimensions.height})`);
+    console.log(
+      `Submitting: x=${clampedX}, y=${clampedY}, size=${clampedSize}, opacity=${sendOpacity ? clampedOpacity : "omitted"} (video: ${videoDimensions.width}x${videoDimensions.height})`
+    );
 
     const formData = new FormData();
     formData.append("video", video);
     formData.append("x", clampedX.toString());
     formData.append("y", clampedY.toString());
     formData.append("size", clampedSize.toString());
+    if (sendOpacity) {
+      formData.append("opacity", clampedOpacity.toString());
+    }
 
     if (overlayType === "logo" && logo) {
       formData.append("logo", logo);
     } else {
       formData.append("text", text);
       formData.append("font_color", fontColor);
+      formData.append("font_family", fontFamily);
     }
 
     try {
-      const response = await fetch("http://localhost:8000/overlay", {
+      const response = await fetch(`${OVERLAY_API_URL}/overlay`, {
         method: "POST",
         body: formData,
       });
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || "Failed to process video");
+        const errorText = (await response.text()).trim();
+        throw new Error(errorText || "Failed to process video");
       }
 
       const blob = await response.blob();
@@ -189,6 +223,8 @@ export default function Home() {
       setLoading(false);
     }
   };
+
+  const previewOpacity = sendOpacity ? Math.max(0, Math.min(1, opacity)) : 1;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-900 to-gray-800 text-white p-8">
@@ -275,13 +311,29 @@ export default function Home() {
                     className="w-full py-2 px-4 bg-gray-700 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                   />
                   <label className="block text-sm font-medium mt-3 mb-2">Font Color</label>
-                  <input
-                    type="text"
+                  <select
                     value={fontColor}
                     onChange={(e) => setFontColor(e.target.value)}
-                    placeholder="e.g., white, yellow, #ff0000"
                     className="w-full py-2 px-4 bg-gray-700 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-sm"
-                  />
+                  >
+                    {FONT_COLOR_OPTIONS.map((color) => (
+                      <option key={color} value={color}>
+                        {color}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="block text-sm font-medium mt-3 mb-2">Font Family</label>
+                  <select
+                    value={fontFamily}
+                    onChange={(e) => setFontFamily(e.target.value)}
+                    className="w-full py-2 px-4 bg-gray-700 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                  >
+                    {FONT_FAMILY_OPTIONS.map((family) => (
+                      <option key={family} value={family}>
+                        {family}
+                      </option>
+                    ))}
+                  </select>
                 </>
               )}
             </div>
@@ -316,6 +368,77 @@ export default function Home() {
                   onChange={(e) => setSize(Number(e.target.value))}
                   className="w-full py-2 px-3 bg-gray-700 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                 />
+              </div>
+            </div>
+
+            <div className="bg-gray-800 rounded-lg p-4">
+              <div className="flex items-center justify-between gap-3">
+                <label className="block text-sm font-medium">Opacity</label>
+                <span className="text-sm text-gray-300">{previewOpacity.toFixed(2)}</span>
+              </div>
+              <label className="mt-3 flex items-center gap-2 text-sm text-gray-300">
+                <input
+                  type="checkbox"
+                  checked={sendOpacity}
+                  onChange={(e) => setSendOpacity(e.target.checked)}
+                  className="rounded border-gray-500 bg-gray-700"
+                />
+                Include `opacity` in the multipart request
+              </label>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                value={opacity}
+                onChange={(e) => setOpacity(Number(e.target.value))}
+                className="mt-3 w-full accent-blue-500"
+                disabled={!sendOpacity}
+              />
+              <input
+                type="number"
+                min="0"
+                max="1"
+                step="0.05"
+                value={opacity}
+                onChange={(e) => setOpacity(Number(e.target.value))}
+                className="mt-3 w-full py-2 px-3 bg-gray-700 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                disabled={!sendOpacity}
+              />
+              <p className="mt-2 text-xs text-gray-400">
+                {sendOpacity
+                  ? "Sent as the optional `opacity` multipart field. `1.0` is fully opaque."
+                  : "Opacity will be omitted so the backend default of `1.0` can be tested."}
+              </p>
+            </div>
+
+            <div className="bg-gray-800 rounded-lg p-4 text-sm">
+              <h2 className="font-medium mb-3">Request Preview</h2>
+              <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-gray-300">
+                <span className="text-gray-500">Endpoint</span>
+                <span>{OVERLAY_API_URL}/overlay</span>
+                <span className="text-gray-500">Fields</span>
+                <span>
+                  video, x, y, size{sendOpacity ? ", opacity" : ""}{overlayType === "logo" ? ", logo" : ", text, font_color, font_family"}
+                </span>
+                <span className="text-gray-500">Position</span>
+                <span>
+                  {x},{y} px (top-left)
+                </span>
+                <span className="text-gray-500">Size</span>
+                <span>
+                  {size} px {overlayType === "logo" ? "width" : "font size"}
+                </span>
+                <span className="text-gray-500">Opacity</span>
+                <span>{sendOpacity ? previewOpacity.toFixed(2) : "omitted (defaults to 1.0)"}</span>
+                {overlayType === "text" && (
+                  <>
+                    <span className="text-gray-500">Text Style</span>
+                    <span>
+                      {fontColor}, {fontFamily}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
 
@@ -375,10 +498,12 @@ export default function Home() {
                         onMouseDown={(e) => handleMouseDown(e, "drag")}
                       >
                         {overlayType === "logo" && logoUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
                           <img
                             src={logoUrl}
                             alt="Logo preview"
                             className="w-full h-auto pointer-events-none"
+                            style={{ opacity: previewOpacity }}
                             draggable={false}
                           />
                         ) : (
@@ -387,6 +512,8 @@ export default function Home() {
                             style={{
                               fontSize: size * scale,
                               color: fontColor,
+                              fontFamily,
+                              opacity: previewOpacity,
                               textShadow: "1px 1px 2px rgba(0,0,0,0.8)",
                             }}
                           >

@@ -1,14 +1,13 @@
-import os
 import uuid
-import subprocess
 import shutil
 import logging
 import asyncio
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, File, UploadFile, Form, HTTPException, BackgroundTasks
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, UploadFile, Form, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 # Configure logging
@@ -34,6 +33,15 @@ TEMP_DIR.mkdir(exist_ok=True)
 # Cleanup delay in seconds (1 minute)
 CLEANUP_DELAY = 60
 
+FONT_COLOR_MAP = {
+    "white": "white",
+    "black": "black",
+    "yellow": "yellow",
+    "red": "red",
+    "cyan": "cyan",
+    "pink": "#ff69b4",
+}
+
 
 def schedule_cleanup(request_dir: Path):
     """Schedule cleanup of a request directory after CLEANUP_DELAY seconds."""
@@ -49,6 +57,61 @@ def schedule_cleanup(request_dir: Path):
     asyncio.create_task(delayed_cleanup())
 
 
+def format_validation_error(exc: RequestValidationError) -> str:
+    messages = []
+    for error in exc.errors():
+        location = ".".join(str(part) for part in error.get("loc", []) if part != "body")
+        if location:
+            messages.append(f"{location}: {error['msg']}")
+        else:
+            messages.append(error["msg"])
+    return "; ".join(messages) if messages else "Invalid request"
+
+
+def parse_opacity(raw_opacity: Optional[str]) -> float:
+    if raw_opacity is None or raw_opacity.strip() == "":
+        return 1.0
+
+    try:
+        return max(0.0, min(1.0, float(raw_opacity)))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="opacity must be a float between 0.0 and 1.0",
+        ) from exc
+
+
+def resolve_font_color(raw_font_color: str) -> str:
+    normalized = raw_font_color.strip().lower()
+    return FONT_COLOR_MAP.get(normalized, raw_font_color.strip())
+
+
+def escape_drawtext_text(value: str) -> str:
+    return (
+        value.replace("\\", "\\\\")
+        .replace(":", "\\:")
+        .replace(",", "\\,")
+        .replace(";", "\\;")
+        .replace("'", "\\'")
+        .replace("%", "\\%")
+        .replace("\n", "\\n")
+    )
+
+
+def escape_drawtext_option(value: str) -> str:
+    return value.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(_, exc: HTTPException):
+    return PlainTextResponse(str(exc.detail), status_code=exc.status_code)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(_, exc: RequestValidationError):
+    return PlainTextResponse(format_validation_error(exc), status_code=422)
+
+
 @app.post("/overlay")
 async def overlay_video(
     video: UploadFile = File(..., description="Video file to process"),
@@ -58,7 +121,7 @@ async def overlay_video(
     y: int = Form(..., description="Y position of overlay"),
     size: int = Form(..., description="Size of the overlay (width for logo, font size for text)"),
     font_color: str = Form("white", description="Font color for text overlay"),
-    opacity: float = Form(1.0, description="Overlay opacity (0.0 to 1.0)"),
+    opacity: Optional[str] = Form(None, description="Overlay opacity (0.0 to 1.0)"),
     font_family: Optional[str] = Form(None, description="Font family for text overlay"),
 ):
     """
@@ -74,11 +137,9 @@ async def overlay_video(
     logger.info(f"Position: x={x}, y={y}")
     logger.info(f"Size: {size}")
     logger.info(f"Font color: {font_color}")
-    logger.info(f"Opacity: {opacity}")
+    opacity_value = parse_opacity(opacity)
+    logger.info(f"Opacity: {opacity_value}")
     logger.info(f"Font family: {font_family}")
-    
-    # Clamp opacity
-    opacity = max(0.0, min(1.0, opacity))
     
     if not logo and not text:
         logger.error("Neither logo nor text provided")
@@ -115,14 +176,11 @@ async def overlay_video(
                 logger.error("Logo file is empty!")
                 raise HTTPException(status_code=400, detail="Logo file is empty")
 
-            if opacity < 1.0:
-                filter_complex = (
-                    f"[1:v]scale={size}:-1,format=rgba,"
-                    f"colorchannelmixer=aa={opacity}[logo];"
-                    f"[0:v][logo]overlay={x}:{y}"
-                )
-            else:
-                filter_complex = f"[1:v]scale={size}:-1[logo];[0:v][logo]overlay={x}:{y}"
+            filter_complex = (
+                f"[1:v]scale={size}:-1,format=rgba,"
+                f"colorchannelmixer=aa={opacity_value}[logo];"
+                f"[0:v][logo]overlay={x}:{y}:format=auto"
+            )
             logger.info(f"Filter complex: {filter_complex}")
             
             cmd = [
@@ -139,21 +197,17 @@ async def overlay_video(
                 str(output_path)
             ]
         else:
-            # Build font color with opacity
-            if opacity < 1.0:
-                fc = f"{font_color}@{opacity}"
-            else:
-                fc = font_color
-            
-            # Resolve font family (fall back to Arial)
-            font = font_family if font_family else "Arial"
+            escaped_text = escape_drawtext_text(text)
+            resolved_font_color = resolve_font_color(font_color)
+            font = font_family.strip() if font_family and font_family.strip() else "Arial"
+            escaped_font = escape_drawtext_option(font)
             
             filter_complex = (
-                f"drawtext=text='{text}':"
+                f"drawtext=text='{escaped_text}':"
                 f"x={x}:y={y}:"
                 f"fontsize={size}:"
-                f"fontcolor={fc}:"
-                f"font='{font}'"
+                f"fontcolor={resolved_font_color}@{opacity_value}:"
+                f"font='{escaped_font}'"
             )
             logger.info(f"Video filter: {filter_complex}")
             
