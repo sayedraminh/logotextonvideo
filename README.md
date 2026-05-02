@@ -28,6 +28,19 @@ uvicorn main:app --reload --port 8000
 uvicorn main:app --host 0.0.0.0 --port 8080 --workers 4
 ```
 
+### Railway Deployment
+
+The repository includes Railway config for both builders:
+
+- `railpack.json` for Railway's default Railpack builder
+- `nixpacks.toml` for legacy Nixpacks deployments
+
+Both configs install FFmpeg and start the FastAPI app on Railway's `$PORT`:
+
+```bash
+uvicorn main:app --host 0.0.0.0 --port $PORT
+```
+
 ### Frontend (Next.js)
 
 ```bash
@@ -80,6 +93,8 @@ Overlay a logo or text on a video.
 *Either `logo` OR `text` must be provided.
 
 **Success response:** raw processed MP4 bytes with HTTP 200
+
+Returned download filenames are normalized to MP4. For example, an uploaded file named `string` is returned as `processed_string.mp4`, and directory components from upload filenames are ignored.
 
 **Error response:** non-200 with a plain text error body
 

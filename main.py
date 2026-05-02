@@ -32,6 +32,7 @@ TEMP_DIR.mkdir(exist_ok=True)
 
 # Cleanup delay in seconds (1 minute)
 CLEANUP_DELAY = 60
+DEFAULT_VIDEO_EXTENSION = ".mp4"
 
 FONT_COLOR_MAP = {
     "white": "white",
@@ -102,6 +103,27 @@ def escape_drawtext_option(value: str) -> str:
     return value.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
 
 
+def safe_upload_suffix(filename: Optional[str]) -> str:
+    """Return only a file extension for temporary input files."""
+    if not filename:
+        return DEFAULT_VIDEO_EXTENSION
+
+    suffix = Path(filename.replace("\\", "/")).suffix
+    return suffix if suffix else DEFAULT_VIDEO_EXTENSION
+
+
+def normalize_video_download_filename(filename: Optional[str], prefix: str = "processed_") -> str:
+    """Normalize a user-provided upload filename into a safe MP4 download name."""
+    raw_name = (filename or "video").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if not raw_name or raw_name in {".", ".."}:
+        raw_name = "video"
+
+    stem = Path(raw_name).stem if Path(raw_name).suffix else raw_name
+    stem = stem.strip().lstrip(".") or "video"
+
+    return f"{prefix}{stem}{DEFAULT_VIDEO_EXTENSION}"
+
+
 @app.exception_handler(HTTPException)
 async def http_exception_handler(_, exc: HTTPException):
     return PlainTextResponse(str(exc.detail), status_code=exc.status_code)
@@ -156,14 +178,14 @@ async def overlay_video(
     logger.info(f"Working directory: {request_dir}")
 
     try:
-        video_ext = Path(video.filename).suffix or ".mp4"
+        video_ext = safe_upload_suffix(video.filename)
         video_path = request_dir / f"input{video_ext}"
         content = await video.read()
         with open(video_path, "wb") as f:
             f.write(content)
         logger.info(f"Video saved: {video_path} ({len(content)} bytes)")
 
-        output_path = request_dir / f"output{video_ext}"
+        output_path = request_dir / f"output{DEFAULT_VIDEO_EXTENSION}"
 
         if logo:
             logo_path = request_dir / "logo.png"
@@ -262,7 +284,7 @@ async def overlay_video(
         return FileResponse(
             path=str(output_path),
             media_type="video/mp4",
-            filename=f"processed_{video.filename}",
+            filename=normalize_video_download_filename(video.filename),
             background=None
         )
 

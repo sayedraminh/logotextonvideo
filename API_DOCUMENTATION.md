@@ -46,7 +46,9 @@ Overlays a logo (PNG) or text on a video at a specified position and size.
 
 **Success (200):**
 - Returns the processed video file as `video/mp4`
-- Filename: `processed_{original_filename}`
+- Filename: `processed_{safe_original_stem}.mp4`
+- Extensionless upload names are normalized. For example, `string` becomes `processed_string.mp4`.
+- Directory components from upload filenames are ignored before the response filename is generated.
 
 **Error (400):**
 ```text
@@ -198,6 +200,12 @@ pip install -r requirements.txt
 
 # Start server
 uvicorn main:app --reload --port 8000
+```
+
+Railway starts the server with:
+
+```bash
+uvicorn main:app --host 0.0.0.0 --port $PORT
 ```
 
 ---
